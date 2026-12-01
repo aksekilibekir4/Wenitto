@@ -601,7 +601,7 @@
     if(tab==="overview"){
       return '<div class="stat-grid">'+stat("Menajer OVR",s.ovr,s.title)+stat("Kariyer Puanı",s.points,"asla azalmaz")+stat("İtibar",s.reputation+"/100")+stat("Transfer Notu",m.transfers.length?transferAverage(m)+"/100":"—","satışsız oyuncuya zarar yazılmaz")+'</div>'+
       '<div class="two-col section"><div class="panel"><h3>Teknik Direktör Özellikleri</h3>'+attrBars(s.attrs)+'</div><div class="panel"><h3>Son Hikâye</h3>'+storyList(managerStories(m).slice(-3).reverse())+'</div></div>'+
-      '<div class="quick-grid section">'+stat("Galibiyet",t.wins)+stat("Kupa",t.trophies)+stat("Sezon",t.seasons)+stat("Geliştirilen Oyuncu",m.transfers.filter(x=>num(x.sellOvr)>num(x.buyOvr)).length)+'</div>';
+      '<div class="quick-grid section">'+stat("Galibiyet",t.wins)+stat("Kupa",t.trophies)+stat("Sezon",t.seasons)+stat("Geliştirilen Oyuncu",m.transfers.filter(x=>normalizeTransfer(x).currentOvr>normalizeTransfer(x).buyOvr).length)+'</div>'+transferMiniPanel(m);
     }
     if(tab==="seasons")return managerSeasons(m);
     if(tab==="transfers")return managerTransfers(m,t);
@@ -619,23 +619,55 @@
     const names=[["Transfer Yeteneği","transfer"],["Genç Geliştirme","youth"],["Taktik","tactics"],["Kupa Uzmanlığı","trophy"],["İnsan Yönetimi","man"]];
     return names.map(([n,k])=>'<div class="progress-row"><div class="progress-top"><span>'+n+'</span><strong>'+a[k]+'</strong></div><div class="progress-track"><div class="progress-fill" style="width:'+a[k]+'%"></div></div></div>').join("");
   }
+  function transferMiniPanel(m){
+    if(!m.transfers.length)return '<div class="section panel soft"><h3>Transfer Karnesi V2</h3><p>Oyuncu ekledikçe en iyi yatırımın, aktif portföyün ve bedelsiz başarıların burada görünür.</p></div>';
+    const ranked=m.transfers.map(x=>({x:normalizeTransfer(x),score:transferScore(x)})).sort((a,b)=>b.score-a.score),best=ranked[0],active=ranked.filter(z=>z.x.status==="active").length,free=ranked.filter(z=>["free","academy"].includes(z.x.source)).length;
+    return '<div class="section panel soft"><div class="section-title"><div><h3>Transfer Karnesi V2</h3><p>En iyi yatırım: <strong>'+esc(best.x.player)+'</strong> · '+esc(transferLabel(best.x,best.score))+' · '+best.score+'/100</p></div><span class="badge gold">'+active+' aktif · '+free+' bedelsiz/altyapı</span></div></div>';
+  }
+
 
   function managerSeasons(m){
     return '<div class="section-title"><div><h2>Menajer Sezonları</h2><p>Lig konumu, sonuçlar, goller ve sezonun yıldızı.</p></div><button class="btn primary" id="addManagerSeason">+ Sezon Ekle</button></div>'+
       (m.seasons.length?'<div class="list">'+m.seasons.slice().reverse().map(s=>'<div class="list-row"><div class="list-main"><div class="list-title">'+esc(s.season)+' · '+esc(clubName(s.clubId))+' · '+esc(s.position)+'.</div><div class="list-sub">'+s.points+' puan · '+s.w+'G '+s.d+'B '+s.l+'M · '+s.gf+'-'+s.ga+' · Sezon yıldızı: '+esc(s.starPlayer||"—")+'</div></div><div class="list-actions"><button class="btn sm" data-edit-manager-season="'+s.id+'">Düzenle</button><button class="btn danger sm" data-del-manager-season="'+s.id+'">Sil</button></div></div>').join("")+'</div>':'<div class="empty"><div class="big">📋</div>İlk sezonunu tamamlayınca kaydet.</div>');
   }
+  function starScore(p){
+    const pos=String(p.position||"").toUpperCase(),apps=num(p.apps),g=num(p.goals),a=num(p.assists),cs=num(p.cleanSheets);
+    if(pos==="GK")return apps*.12+cs*1.55+g*4+a*2;
+    if(["CB","LB","RB","LWB","RWB"].includes(pos))return apps*.10+cs*.72+g*2.7+a*1.8;
+    if(["CM","CDM","CAM","LM","RM"].includes(pos))return apps*.09+g*2.05+a*2.45+cs*.12;
+    return apps*.08+g*2.55+a*1.7+cs*.08;
+  }
+  function pickSeasonStar(players){
+    const list=(players||[]).filter(x=>x.name);
+    if(!list.length)return null;
+    return list.map(x=>({...x,score:Math.round(starScore(x)*10)/10})).sort((a,b)=>b.score-a.score)[0];
+  }
+  function starCandidateFields(s={}){
+    const old=s.starCandidates||[];
+    return [0,1,2].map(i=>{const p=old[i]||{};return '<div class="field span2"><label>Yıldız Adayı '+(i+1)+'</label><div class="form-grid">'+
+      '<input class="input" name="spName'+i+'" placeholder="Oyuncu adı" value="'+esc(p.name||"")+'">'+
+      '<select class="select" name="spPos'+i+'">'+["ST","LW","RW","CAM","CM","CDM","LB","RB","CB","GK"].map(q=>'<option '+(q===(p.position||"ST")?"selected":"")+'>'+q+'</option>').join("")+'</select>'+
+      '<input class="input" name="spApps'+i+'" type="number" placeholder="Maç" value="'+esc(p.apps||"")+'">'+
+      '<input class="input" name="spGoals'+i+'" type="number" placeholder="Gol" value="'+esc(p.goals||"")+'">'+
+      '<input class="input" name="spAssists'+i+'" type="number" placeholder="Asist" value="'+esc(p.assists||"")+'">'+
+      '<input class="input" name="spCs'+i+'" type="number" placeholder="Clean sheet" value="'+esc(p.cleanSheets||"")+'">'+
+      '</div></div>'}).join("");
+  }
   function managerSeasonModal(existing=null){
     const m=state.activeManager,s=existing||{};
-    modal(existing?"Menajer Sezonunu Düzenle":"Menajer Sezon Sonu",
+    modal(existing?"Menajer Sezonunu Düzenle":"Menajer Sezon Sonu V2",
       '<form id="managerSeasonForm"><div class="form-grid">'+field("Sezon","season","text",s.season||m.currentSeason,true)+'<div class="field"><label>Kulüp</label><select class="select" name="clubId">'+clubOptions(s.clubId||m.currentClubId)+'</select></div>'+
       field("Lig Sırası","position","number",s.position||"1",true)+field("Puan","points","number",s.points||"",false)+field("Galibiyet","w","number",s.w||"",false)+field("Beraberlik","d","number",s.d||"",false)+field("Mağlubiyet","l","number",s.l||"",false)+field("Atılan Gol","gf","number",s.gf||"",false)+field("Yenen Gol","ga","number",s.ga||"",false)+
-      field("Sezonun Yıldızı","starPlayer","text",s.starPlayer||"",false)+field("Yıldız Gol","starGoals","number",s.starGoals||"",false)+field("Yıldız Asist","starAssists","number",s.starAssists||"",false)+
       field("Bu Sezon Kupa Sayısı","trophiesCount","number",s.trophiesCount||"0",false)+
+      '<div class="field span2"><label>Sezonun Yıldızı — Sistem Seçsin</label><div class="hint">En fazla 3 aday gir. Forvet, orta saha, savunma ve kaleci farklı ağırlıklarla değerlendirilir.</div></div>'+
+      starCandidateFields(s)+
       '<div class="field span2"><label>Yönetim Hedefi / Not</label><textarea class="textarea" name="note">'+esc(s.note||"")+'</textarea></div></div>'+
-      '<div class="modal-actions"><button type="button" class="btn ghost" data-close>Vazgeç</button><button class="btn primary">Kaydet</button></div></form>',
+      '<div class="modal-actions"><button type="button" class="btn ghost" data-close>Vazgeç</button><button class="btn primary">Sezonu Kaydet</button></div></form>',
       x=>$("#managerSeasonForm",x).onsubmit=e=>{
         e.preventDefault();const f=new FormData(e.currentTarget);
-        const se={id:existing?.id||uid("ms"),season:f.get("season"),clubId:f.get("clubId"),position:num(f.get("position")),points:num(f.get("points")),w:num(f.get("w")),d:num(f.get("d")),l:num(f.get("l")),gf:num(f.get("gf")),ga:num(f.get("ga")),starPlayer:f.get("starPlayer"),starGoals:num(f.get("starGoals")),starAssists:num(f.get("starAssists")),trophiesCount:num(f.get("trophiesCount")),note:f.get("note")};
+        const candidates=[0,1,2].map(i=>({name:f.get("spName"+i),position:f.get("spPos"+i),apps:num(f.get("spApps"+i)),goals:num(f.get("spGoals"+i)),assists:num(f.get("spAssists"+i)),cleanSheets:num(f.get("spCs"+i))})).filter(x=>x.name);
+        const star=pickSeasonStar(candidates);
+        const se={id:existing?.id||uid("ms"),season:f.get("season"),clubId:f.get("clubId"),position:num(f.get("position")),points:num(f.get("points")),w:num(f.get("w")),d:num(f.get("d")),l:num(f.get("l")),gf:num(f.get("gf")),ga:num(f.get("ga")),starCandidates:candidates,starPlayer:star?.name||s.starPlayer||"",starGoals:star?.goals||0,starAssists:star?.assists||0,starScore:star?.score||0,trophiesCount:num(f.get("trophiesCount")),note:f.get("note")};
         if(existing)m.seasons[m.seasons.findIndex(z=>z.id===existing.id)]=se;else m.seasons.push(se);
         m.currentClubId=se.clubId;m.currentSeason=nextSeason(se.season);const sc=managerScore(m);m.managerOvr=sc.ovr;m.careerPoints=sc.points;m.reputation=sc.reputation;
         save("Menajer sezonu kaydedildi");closeModal();render();
@@ -732,9 +764,9 @@
   }
 
   function starsPage(m){
-    const stars=m.seasons.filter(s=>s.starPlayer).map(s=>({season:s.season,name:s.starPlayer,goals:s.starGoals,assists:s.starAssists}));
-    return '<div class="section-title"><div><h2>Yıldızlar ve Efsaneler</h2><p>Sezon yıldızları, favorilerin ve kulüp efsanelerin.</p></div><button class="btn primary" id="addLegend">+ Efsane / Favori Ekle</button></div>'+
-      '<div class="three-col"><div class="panel"><h3>Sezonun Yıldızları</h3>'+(stars.length?stars.slice().reverse().map(x=>'<div class="list-row"><div class="list-main"><div class="list-title">'+esc(x.name)+'</div><div class="list-sub">'+esc(x.season)+' · '+x.goals+' gol · '+x.assists+' asist</div></div></div>').join(""):'<div class="empty">Sezon kaydıyla oluşur.</div>')+'</div>'+
+    const stars=m.seasons.filter(s=>s.starPlayer).map(s=>({season:s.season,name:s.starPlayer,goals:s.starGoals,assists:s.starAssists,score:s.starScore||0}));
+    return '<div class="section-title"><div><h2>Yıldızlar ve Efsaneler V2</h2><p>Sezon yıldızı artık adayların katkısına ve mevkisine göre sistem tarafından seçilebilir.</p></div><button class="btn primary" id="addLegend">+ Efsane / Favori Ekle</button></div>'+
+      '<div class="three-col"><div class="panel"><h3>Sezonun Yıldızları</h3>'+(stars.length?stars.slice().reverse().map(x=>'<div class="list-row"><span class="badge gold">Sistem Seçimi</span><div class="list-main"><div class="list-title">'+esc(x.name)+'</div><div class="list-sub">'+esc(x.season)+' · '+x.goals+' gol · '+x.assists+' asist'+(x.score?' · '+x.score+' katkı puanı':'')+'</div></div></div>').join(""):'<div class="empty">Sezon sonu adaylarını girince sistem seçer.</div>')+'</div>'+
       '<div class="panel"><h3>Favori Oyuncular</h3>'+(m.favorites.length?m.favorites.map(x=>'<div class="list-row"><div class="list-main"><div class="list-title">⭐ '+esc(x.name)+'</div><div class="list-sub">'+esc(x.note||"")+'</div></div></div>').join(""):'<div class="empty">Favorin yok.</div>')+'</div>'+
       '<div class="panel"><h3>Kulüp Efsaneleri</h3>'+(m.legends.length?m.legends.map(x=>'<div class="list-row"><div class="list-main"><div class="list-title">🏛️ '+esc(x.name)+'</div><div class="list-sub">'+esc(x.title||"Kulüp Efsanesi")+'</div></div></div>').join(""):'<div class="empty">Henüz efsane seçmedin.</div>')+'</div></div>';
   }
