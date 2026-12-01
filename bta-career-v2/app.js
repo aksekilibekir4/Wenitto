@@ -286,12 +286,12 @@
   function sourceLabel(x){return ({purchase:"Satın Alma",free:"Serbest",academy:"Altyapı"})[normalizeTransfer(x).source]||"Transfer";}
   function statusLabel(x){return ({active:"Kulüpte",sold:"Satıldı",released:"Serbest Bırakıldı",expired:"Sözleşmesi Bitti"})[normalizeTransfer(x).status]||"Kulüpte";}
   function managerTotals(m=state.activeManager){
-    const t={wins:0,draws:0,losses:0,gf:0,ga:0,points:0,trophies:m?.trophyWins?.length||0,seasons:m?.seasons?.length||0,leagueTitles:0,uclTitles:0,domesticCups:0,net:0,income:0,spend:0,openTransfers:0,freeDeals:0,academyDeals:0};
+    const t={wins:0,draws:0,losses:0,gf:0,ga:0,points:0,trophies:m?.trophyWins?.length||0,seasons:m?.seasons?.length||0,leagueTitles:0,uclTitles:0,domesticCups:0,net:0,income:0,spend:0,realizedProfit:0,soldCount:0,openTransfers:0,freeDeals:0,academyDeals:0};
     (m?.seasons||[]).forEach(s=>{t.wins+=num(s.w);t.draws+=num(s.d);t.losses+=num(s.l);t.gf+=num(s.gf);t.ga+=num(s.ga);t.points+=num(s.points)});
     (m?.transfers||[]).forEach(raw=>{
       const x=normalizeTransfer(raw);
       t.spend+=x.source==="purchase"?x.buyFee:0;
-      if(x.status==="sold")t.income+=x.sellFee;
+      if(x.status==="sold"){t.income+=x.sellFee;t.soldCount++;t.realizedProfit+=x.sellFee-(x.source==="purchase"?x.buyFee:0);}
       if(x.status==="active")t.openTransfers++;
       if(x.source==="free")t.freeDeals++;
       if(x.source==="academy")t.academyDeals++;
@@ -599,7 +599,7 @@
 
   function managerTabContent(m,t,s){
     if(tab==="overview"){
-      return '<div class="stat-grid">'+stat("Menajer OVR",s.ovr,s.title)+stat("Kariyer Puanı",s.points,"asla azalmaz")+stat("İtibar",s.reputation+"/100")+stat("Net Transfer",fmtMoney(t.net,"M€"),t.net>=0?"kâr":"zarar")+'</div>'+
+      return '<div class="stat-grid">'+stat("Menajer OVR",s.ovr,s.title)+stat("Kariyer Puanı",s.points,"asla azalmaz")+stat("İtibar",s.reputation+"/100")+stat("Transfer Notu",m.transfers.length?transferAverage(m)+"/100":"—","satışsız oyuncuya zarar yazılmaz")+'</div>'+
       '<div class="two-col section"><div class="panel"><h3>Teknik Direktör Özellikleri</h3>'+attrBars(s.attrs)+'</div><div class="panel"><h3>Son Hikâye</h3>'+storyList(managerStories(m).slice(-3).reverse())+'</div></div>'+
       '<div class="quick-grid section">'+stat("Galibiyet",t.wins)+stat("Kupa",t.trophies)+stat("Sezon",t.seasons)+stat("Geliştirilen Oyuncu",m.transfers.filter(x=>num(x.sellOvr)>num(x.buyOvr)).length)+'</div>';
     }
@@ -693,7 +693,7 @@
   function managerTransfers(m,t){
     const avg=transferAverage(m),active=m.transfers.filter(x=>normalizeTransfer(x).status==="active").length,free=m.transfers.filter(x=>["free","academy"].includes(normalizeTransfer(x).source)).length;
     return '<div class="section-title"><div><h2>Transfer Merkezi V2</h2><p>Satış yoksa zarar yazmaz. Altyapı ve bedelsiz oyuncular gelişim, hizmet ve katkıyla değerlendirilir.</p></div><button class="btn primary" id="addManagerTransfer">+ Oyuncu Ekle</button></div>'+
-      '<div class="quick-grid">'+stat("Gerçekleşen Harcama",fmtMoney(t.spend,"M€"))+stat("Gerçekleşen Gelir",fmtMoney(t.income,"M€"))+stat("Aktif Portföy",active,"henüz satılmadı")+stat("Transfer Notu",m.transfers.length?avg+"/100":"—",free+" bedelsiz/altyapı")+'</div>'+
+      '<div class="quick-grid">'+stat("Toplam Harcama",fmtMoney(t.spend,"M€"))+stat("Satış Geliri",fmtMoney(t.income,"M€"))+stat("Satılanlardan K/Z",t.soldCount?((t.realizedProfit>=0?"+":"")+fmtMoney(t.realizedProfit,"M€")):"—",t.soldCount+" satış")+stat("Transfer Notu",m.transfers.length?avg+"/100":"—",active+" aktif · "+free+" bedelsiz/altyapı")+'</div>'+
       '<div class="section panel soft"><div class="section-title"><div><h3>V2 Değerlendirme Mantığı</h3><p>Satın alma: kâr + OVR + katkı. Serbest/altyapı: OVR + hizmet + katkı; satış olursa ekstra değer. Kulüpteki oyuncuya satış zararı yazılmaz.</p></div></div></div>'+
       '<div class="section">'+(m.transfers.length?'<div class="table-wrap"><table class="table"><thead><tr><th>Oyuncu</th><th>Kaynak / Durum</th><th>Alış</th><th>Çıkış</th><th>OVR</th><th>Katkı</th><th>Sonuç</th><th></th></tr></thead><tbody>'+
       m.transfers.map(raw=>{const x=normalizeTransfer(raw),score=transferScore(x),fin=transferFinancial(x),dev=x.currentOvr-x.buyOvr;return '<tr><td><strong>'+esc(x.player)+'</strong><br><span class="list-sub">'+esc(x.position||"")+'</span></td><td><span class="badge">'+esc(sourceLabel(x))+'</span><br><span class="list-sub">'+esc(statusLabel(x))+'</span></td><td>'+(x.source==="purchase"?fmtMoney(x.buyFee,"M€"):'<span class="pos">Bedelsiz</span>')+'</td><td>'+(x.status==="sold"?fmtMoney(x.sellFee,"M€"):esc(statusLabel(x)))+'</td><td>'+esc(x.buyOvr||"—")+' → '+esc(x.currentOvr||"—")+'<br><span class="'+(dev>=0?"pos":"neg")+'">'+(dev>=0?"+":"")+dev+'</span></td><td><span class="list-sub">'+esc(transferBreakdown(x))+'</span></td><td><span class="badge '+(score>=70?"green":score<45?"red":"gold")+'">'+esc(transferLabel(x,score))+' · '+score+'</span><br><span class="'+fin.cls+'">'+esc(fin.text)+'</span></td><td><div class="list-actions"><button class="btn sm" data-edit-manager-transfer="'+x.id+'">Düzenle</button><button class="btn danger sm" data-del-manager-transfer="'+x.id+'">Sil</button></div></td></tr>'}).join("")+
@@ -773,7 +773,7 @@
 
   function managerLegacy(m,t,s){
     const score=clamp(Math.round(s.ovr*.55+s.reputation*.2+Math.min(25,t.trophies*3+m.completedRecords.length*2)),0,100);
-    return '<div class="legacy-hero"><div class="eyebrow">TEKNİK DİREKTÖR KARİYER MİRASI</div><div class="legacy-score">'+score+'</div><div class="legacy-title">'+esc(s.title)+'</div><p>'+m.stints.length+' kulüp dönemi · '+t.trophies+' kupa · '+t.wins+' galibiyet · '+fmtMoney(t.net,"M€")+' net transfer sonucu.</p></div>'+
+    return '<div class="legacy-hero"><div class="eyebrow">TEKNİK DİREKTÖR KARİYER MİRASI</div><div class="legacy-score">'+score+'</div><div class="legacy-title">'+esc(s.title)+'</div><p>'+m.stints.length+' kulüp dönemi · '+t.trophies+' kupa · '+t.wins+' galibiyet · '+fmtMoney(t.net,"M€")+' transfer nakit dengesi.</p></div>'+
       '<div class="quick-grid section">'+stat("Kariyer Puanı",s.points)+stat("Menajer OVR",s.ovr)+stat("İtibar",s.reputation)+stat("Kırılan Rekor",m.completedRecords.length)+'</div>'+
       '<div class="two-col section"><div class="panel"><h3>Kulüp Yolculuğu</h3><div class="list">'+m.stints.map(x=>'<div class="list-row"><span class="badge gold">'+esc(x.startSeason)+'</span><div class="list-main"><div class="list-title">'+esc(clubName(x.clubId))+'</div><div class="list-sub">'+esc(x.endSeason||"Devam ediyor")+'</div></div></div>').join("")+'</div></div><div class="panel"><h3>Özellikler</h3>'+attrBars(s.attrs)+'</div></div>'+
       '<div class="section danger-zone"><h3>Kariyeri Bitir</h3><p>Emekli olduğunda bu kariyer Efsaneler Arşivine sabitlenir ve yeni teknik direktör kariyeri açabilirsin.</p><button class="btn danger" id="retireManager">Teknik Direktörlükten Emekli Ol</button></div>';
@@ -888,7 +888,7 @@
   }
   function importJson(e){
     const f=e.target.files?.[0];if(!f)return;const r=new FileReader();
-    r.onload=()=>{try{const j=JSON.parse(r.result),s=j.state||j;if(!s||![1,2].includes(Number(s.version)))throw new Error();s=shapeState(s);const snaps=getSnapshots();snaps.unshift({id:uid("snap"),date:today(),createdAt:new Date().toISOString(),state:JSON.parse(JSON.stringify(state))});localStorage.setItem(SNAP_KEY,JSON.stringify(snaps.slice(0,8)));state=s;save("JSON yedeği geri yüklendi");render();toast("Yedek başarıyla geri yüklendi");}catch(err){toast("Bu dosya geçerli bir BTA yedeği değil.","err")}};r.readAsText(f);
+    r.onload=()=>{try{const j=JSON.parse(r.result);let s=j.state||j;if(!s||![1,2].includes(Number(s.version)))throw new Error();s=shapeState(s);const snaps=getSnapshots();snaps.unshift({id:uid("snap"),date:today(),createdAt:new Date().toISOString(),state:JSON.parse(JSON.stringify(state))});localStorage.setItem(SNAP_KEY,JSON.stringify(snaps.slice(0,8)));state=s;save("JSON yedeği geri yüklendi");render();toast("Yedek başarıyla geri yüklendi");}catch(err){toast("Bu dosya geçerli bir BTA yedeği değil.","err")}};r.readAsText(f);
   }
 
   document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal()});
